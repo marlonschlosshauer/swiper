@@ -4443,6 +4443,90 @@ Position of selected mark outside accessible part of buffer")))
   :unwind-fn #'counsel--mark-ring-unwind
   :sort-fn #'ivy-string<)
 
+;;;; `counsel-global-mark-ring'
+
+(defvar counsel--global-mark-ring-calling-point nil
+  "Internal variable to remember calling position and buffer.")
+
+(defun counsel--global-mark-ring-unwind ()
+  "Return to the calling position of `counsel-global-mark-ring'."
+  (let ((buf (car counsel--global-mark-ring-calling-point))
+        (pos (cdr counsel--global-mark-ring-calling-point)))
+    (when (buffer-live-p buf)
+      (switch-to-buffer buf)
+      (goto-char pos)))
+  (counsel--mark-ring-delete-highlight))
+
+(defun counsel--global-mark-ring-update-fn ()
+  "Show preview by candidate for `counsel-global-mark-ring'."
+  (let* ((cand (ivy-state-current ivy-last))
+         (buf (get-text-property 0 'buffer cand))
+         (pos (get-text-property 0 'point cand)))
+    (counsel--mark-ring-delete-highlight)
+    (when (and buf (buffer-live-p buf))
+      (with-ivy-window
+        (switch-to-buffer buf)
+        (goto-char pos)
+        (counsel--mark-ring-add-highlight)))))
+
+(defun counsel--global-mark-ring-get-candidates (marks)
+  "Convert a list of global MARKS into candidates.
+Each candidate includes the buffer name, line number, and line content."
+  (let (candidates)
+    (dolist (mark marks)
+      (let ((buf (marker-buffer mark))
+            (pos (marker-position mark)))
+        (when (and buf (buffer-live-p buf) pos)
+          (with-current-buffer buf
+            (save-excursion
+              (save-restriction
+                (widen)
+                (goto-char pos)
+                (let* ((linum (line-number-at-pos))
+                       (line (buffer-substring
+                              (line-beginning-position) (line-end-position)))
+                       (candidate (format "%s:%d %s"
+                                          (buffer-name buf) linum line)))
+                  (push (propertize candidate
+                                    'point pos
+                                    'buffer buf)
+                        candidates))))))))
+    (nreverse candidates)))
+
+;;;###autoload
+(defun counsel-global-mark-ring ()
+  "Browse `global-mark-ring' interactively.
+Obeys `widen-automatically', which see."
+  (interactive)
+  (let* ((counsel--global-mark-ring-calling-point
+          (cons (current-buffer) (point)))
+         (marks (copy-sequence global-mark-ring))
+         (marks (delete-dups marks))
+         (candidates (counsel--global-mark-ring-get-candidates marks)))
+    (if candidates
+        (ivy-read "Global mark: " candidates
+                  :require-match t
+                  :update-fn #'counsel--global-mark-ring-update-fn
+                  :action (lambda (cand)
+                            (let ((buf (get-text-property 0 'buffer cand))
+                                  (pos (get-text-property 0 'point cand)))
+                              (when (and buf (buffer-live-p buf))
+                                (switch-to-buffer buf)
+                                (unless (<= (point-min) pos (point-max))
+                                  (if widen-automatically
+                                      (widen)
+                                    (error "\
+Position of selected mark outside accessible part of buffer")))
+                                (goto-char pos))))
+                  :unwind #'counsel--global-mark-ring-unwind
+                  :caller 'counsel-global-mark-ring)
+      (message "Global mark ring is empty"))))
+
+(ivy-configure 'counsel-global-mark-ring
+  :update-fn #'counsel--global-mark-ring-update-fn
+  :unwind-fn #'counsel--global-mark-ring-unwind
+  :sort-fn #'ivy-string<)
+
 ;;;; `counsel-evil-marks'
 
 (defvar counsel-evil-marks-exclude-registers nil
